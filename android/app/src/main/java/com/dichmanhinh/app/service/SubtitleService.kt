@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,7 +22,9 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -29,6 +32,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.dichmanhinh.app.model.LanguageOption
 import com.dichmanhinh.app.ocr.OcrAndTranslateEngine
@@ -111,7 +115,16 @@ class SubtitleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification())
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
 
         if (intent == null) {
             stopSelf()
@@ -119,9 +132,14 @@ class SubtitleService : Service() {
         }
 
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
-        @Suppress("DEPRECATION")
-        val resultData: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
         if (resultCode != Activity.RESULT_OK || resultData == null) {
+            Toast.makeText(this, "Chưa cấp quyền quay/chụp màn hình", Toast.LENGTH_SHORT).show()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -139,11 +157,24 @@ class SubtitleService : Service() {
         showOriginal = intent.getBooleanExtra(EXTRA_SHOW_ORIGINAL, true)
 
         cleanupPipeline()
-        setupOverlays()
-        setupMediaProjection(resultCode, resultData)
+        try {
+            setupOverlays()
+            setupMediaProjection(resultCode, resultData)
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Lỗi khởi tạo dịch màn hình: ${e.localizedMessage}",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         engine = OcrAndTranslateEngine(sourceLang, targetLang)
         startTranslationLoop(sourceLang, targetLang)
+
+        // Mở luôn khung kéo chọn vùng phụ đề khi vừa bấm Bắt đầu
+        showRegionSelector(getOverlayWindowType())
 
         return START_NOT_STICKY
     }
@@ -169,7 +200,17 @@ class SubtitleService : Service() {
     @SuppressLint("WrongConstant")
     private fun setupMediaProjection(resultCode: Int, resultData: Intent) {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = mpm.getMediaProjection(resultCode, resultData)
+        val projection = mpm.getMediaProjection(resultCode, resultData)
+        // Android 14+ (API 34) requires registering a callback BEFORE createVirtualDisplay
+        projection?.registerCallback(
+            object : MediaProjection.Callback() {
+                override fun onStop() {
+                    scope.launch { stopSelf() }
+                }
+            },
+            Handler(Looper.getMainLooper())
+        )
+        mediaProjection = projection
         imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "SubtitleCapture",
@@ -256,14 +297,18 @@ class SubtitleService : Service() {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupOverlays() {
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun getOverlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupOverlays() {
+        val overlayType = getOverlayWindowType()
 
         // 1. Subtitle Display Box
         val container = LinearLayout(this).apply {
