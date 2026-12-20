@@ -1,0 +1,1 @@
+"""Screen Subtitle Translator package."""
