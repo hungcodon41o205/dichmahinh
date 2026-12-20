@@ -58,6 +58,7 @@ class SubtitleService : Service() {
         const val EXTRA_FONT_SIZE = "font_size"
         const val EXTRA_ALPHA = "overlay_alpha"
         const val EXTRA_SHOW_ORIGINAL = "show_original"
+        const val EXTRA_PREFER_ONLINE = "prefer_online"
 
         private const val CHANNEL_ID = "subtitle_translator_channel"
         private const val NOTIFICATION_ID = 1001
@@ -155,6 +156,7 @@ class SubtitleService : Service() {
         fontSizeSp = intent.getFloatExtra(EXTRA_FONT_SIZE, 18f)
         bgAlpha = intent.getFloatExtra(EXTRA_ALPHA, 0.82f)
         showOriginal = intent.getBooleanExtra(EXTRA_SHOW_ORIGINAL, true)
+        val preferOnline = intent.getBooleanExtra(EXTRA_PREFER_ONLINE, true)
 
         cleanupPipeline()
         try {
@@ -170,7 +172,7 @@ class SubtitleService : Service() {
             return START_NOT_STICKY
         }
 
-        engine = OcrAndTranslateEngine(sourceLang, targetLang)
+        engine = OcrAndTranslateEngine(sourceLang, targetLang, preferOnlineSmooth = preferOnline)
         startTranslationLoop(sourceLang, targetLang)
 
         // Mở luôn khung kéo chọn vùng phụ đề khi vừa bấm Bắt đầu
@@ -556,78 +558,193 @@ class SubtitleService : Service() {
         val wasPaused = isPaused
         isPaused = true
 
-        val selector = object : View(this) {
-            private var startX = 0f
-            private var startY = 0f
-            private var curX = 0f
-            private var curY = 0f
-            private var dragging = false
+        val density = resources.displayMetrics.density
+        val handleRadius = 22f * density
+        val touchSlop = 48f * density
+        val minWidth = (120 * density).toInt()
+        val minHeight = (60 * density).toInt()
+        val draftRect = Rect(captureRect)
+
+        val rootLayout = android.widget.FrameLayout(this)
+
+        val selectorCanvas = object : View(this) {
+            private var activeMode = 0 // 0=none, 1=move, 2=TL, 3=TR, 4=BL, 5=BR
+            private var lastX = 0f
+            private var lastY = 0f
 
             private val borderPaint = Paint().apply {
                 color = Color.parseColor("#22D3EE")
                 style = Paint.Style.STROKE
-                strokeWidth = 6f
+                strokeWidth = 3f * density
             }
             private val fillPaint = Paint().apply {
-                color = Color.argb(60, 34, 211, 238)
+                color = Color.argb(45, 34, 211, 238)
                 style = Paint.Style.FILL
             }
-            private val textPaint = Paint().apply {
+            private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#22D3EE")
+                style = Paint.Style.FILL
+            }
+            private val handleBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * density
+            }
+            private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.YELLOW
-                textSize = 42f
+                textSize = 15f * density
                 textAlign = Paint.Align.CENTER
                 isFakeBoldText = true
             }
 
             override fun onDraw(canvas: Canvas) {
-                canvas.drawColor(Color.argb(110, 0, 0, 0))
+                canvas.drawColor(Color.argb(115, 0, 0, 0))
                 canvas.drawText(
-                    "Kéo ngón tay để khoanh vùng phụ đề",
+                    "Kéo ô hoặc 4 góc để chỉnh vùng phụ đề • Bấm ✓ để lưu",
                     width / 2f,
-                    140f,
+                    56f * density,
                     textPaint
                 )
-                if (dragging) {
-                    val l = min(startX, curX)
-                    val t = min(startY, curY)
-                    val r = max(startX, curX)
-                    val b = max(startY, curY)
-                    canvas.drawRect(l, t, r, b, fillPaint)
-                    canvas.drawRect(l, t, r, b, borderPaint)
+
+                val l = draftRect.left.toFloat()
+                val t = draftRect.top.toFloat()
+                val r = draftRect.right.toFloat()
+                val b = draftRect.bottom.toFloat()
+
+                canvas.drawRect(l, t, r, b, fillPaint)
+                canvas.drawRect(l, t, r, b, borderPaint)
+
+                // Draw 4 corner resize handles
+                val corners = listOf(l to t, r to t, l to b, r to b)
+                for ((cx, cy) in corners) {
+                    canvas.drawCircle(cx, cy, handleRadius * 0.55f, handlePaint)
+                    canvas.drawCircle(cx, cy, handleRadius * 0.55f, handleBorderPaint)
                 }
             }
 
+            private fun near(x: Float, y: Float, cx: Int, cy: Int): Boolean {
+                return kotlin.math.hypot((x - cx).toDouble(), (y - cy).toDouble()) <= touchSlop
+            }
+
             override fun onTouchEvent(event: MotionEvent): Boolean {
+                val x = event.x
+                val y = event.y
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        startX = event.rawX
-                        startY = event.rawY
-                        curX = startX
-                        curY = startY
-                        dragging = true
-                        invalidate()
+                        activeMode = when {
+                            near(x, y, draftRect.left, draftRect.top) -> 2
+                            near(x, y, draftRect.right, draftRect.top) -> 3
+                            near(x, y, draftRect.left, draftRect.bottom) -> 4
+                            near(x, y, draftRect.right, draftRect.bottom) -> 5
+                            draftRect.contains(x.toInt(), y.toInt()) -> 1
+                            else -> 0
+                        }
+                        lastX = x
+                        lastY = y
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        curX = event.rawX
-                        curY = event.rawY
+                        val dx = (x - lastX).toInt()
+                        val dy = (y - lastY).toInt()
+                        when (activeMode) {
+                            1 -> { // Move entire box
+                                val w = draftRect.width()
+                                val h = draftRect.height()
+                                val newL = (draftRect.left + dx).coerceIn(0, screenWidth - w)
+                                val newT = (draftRect.top + dy).coerceIn(0, screenHeight - h)
+                                draftRect.set(newL, newT, newL + w, newT + h)
+                            }
+                            2 -> { // Top-Left
+                                draftRect.left = (draftRect.left + dx).coerceIn(0, draftRect.right - minWidth)
+                                draftRect.top = (draftRect.top + dy).coerceIn(0, draftRect.bottom - minHeight)
+                            }
+                            3 -> { // Top-Right
+                                draftRect.right = (draftRect.right + dx).coerceIn(draftRect.left + minWidth, screenWidth)
+                                draftRect.top = (draftRect.top + dy).coerceIn(0, draftRect.bottom - minHeight)
+                            }
+                            4 -> { // Bottom-Left
+                                draftRect.left = (draftRect.left + dx).coerceIn(0, draftRect.right - minWidth)
+                                draftRect.bottom = (draftRect.bottom + dy).coerceIn(draftRect.top + minHeight, screenHeight)
+                            }
+                            5 -> { // Bottom-Right
+                                draftRect.right = (draftRect.right + dx).coerceIn(draftRect.left + minWidth, screenWidth)
+                                draftRect.bottom = (draftRect.bottom + dy).coerceIn(draftRect.top + minHeight, screenHeight)
+                            }
+                        }
+                        lastX = x
+                        lastY = y
                         invalidate()
                     }
                     MotionEvent.ACTION_UP -> {
-                        val l = min(startX, event.rawX).toInt()
-                        val t = min(startY, event.rawY).toInt()
-                        val r = max(startX, event.rawX).toInt()
-                        val b = max(startY, event.rawY).toInt()
-                        if (r - l >= 40 && b - t >= 30) {
-                            captureRect = Rect(l, t, r, b)
-                        }
-                        windowManager.removeView(this)
-                        regionSelectorView = null
-                        isPaused = wasPaused
+                        activeMode = 0
                     }
                 }
                 return true
             }
         }
+
+        // Action Bar with ✓ (Confirm) and ✕ (Cancel)
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding((14 * density).toInt(), (8 * density).toInt(), (14 * density).toInt(), (8 * density).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.argb(235, 15, 23, 42))
+                cornerRadius = 40f * density
+                setStroke((1.5f * density).toInt(), Color.parseColor("#334155"))
+            }
+        }
+
+        fun makeActionBtn(label: String, bgHex: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding((22 * density).toInt(), (10 * density).toInt(), (22 * density).toInt(), (10 * density).toInt())
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = 28f * density
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val cancelBtn = makeActionBtn("✕ Hủy", "#EF4444") {
+            windowManager.removeView(rootLayout)
+            regionSelectorView = null
+            isPaused = wasPaused
+        }
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), 1)
+        }
+        val confirmBtn = makeActionBtn("✓ Xác nhận", "#22C55E") {
+            captureRect = Rect(draftRect)
+            windowManager.removeView(rootLayout)
+            regionSelectorView = null
+            isPaused = wasPaused
+        }
+
+        actionBar.addView(cancelBtn)
+        actionBar.addView(spacer)
+        actionBar.addView(confirmBtn)
+
+        rootLayout.addView(
+            selectorCanvas,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        rootLayout.addView(
+            actionBar,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = (44 * density).toInt()
+            }
+        )
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -636,8 +753,8 @@ class SubtitleService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
-        regionSelectorView = selector
-        windowManager.addView(selector, params)
+        regionSelectorView = rootLayout
+        windowManager.addView(rootLayout, params)
     }
 
     private fun updateOverlayText(original: String, translated: String) {

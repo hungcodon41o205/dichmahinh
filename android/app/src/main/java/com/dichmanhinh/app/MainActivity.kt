@@ -96,6 +96,7 @@ fun SubtitleTranslatorScreen() {
     var fontSizeSp by remember { mutableFloatStateOf(18f) }
     var bgAlpha by remember { mutableFloatStateOf(0.82f) }
     var showOriginal by remember { mutableStateOf(true) }
+    var preferOnlineSmooth by remember { mutableStateOf(true) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
     // Re-check overlay permission whenever user returns from Settings
@@ -121,6 +122,7 @@ fun SubtitleTranslatorScreen() {
                 putExtra(SubtitleService.EXTRA_FONT_SIZE, fontSizeSp)
                 putExtra(SubtitleService.EXTRA_ALPHA, bgAlpha)
                 putExtra(SubtitleService.EXTRA_SHOW_ORIGINAL, showOriginal)
+                putExtra(SubtitleService.EXTRA_PREFER_ONLINE, preferOnlineSmooth)
             }
             ContextCompat.startForegroundService(context, serviceIntent)
             // Minimize app so user can immediately switch to their video/game
@@ -273,6 +275,29 @@ fun SubtitleTranslatorScreen() {
                     Switch(
                         checked = showOriginal,
                         onCheckedChange = { showOriginal = it }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dịch mượt tự nhiên (Online + Offline)",
+                            color = Color.White,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = "Tự động dự phòng Offline khi mất mạng",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = preferOnlineSmooth,
+                        onCheckedChange = { preferOnlineSmooth = it }
                     )
                 }
             }

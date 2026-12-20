@@ -1,6 +1,7 @@
 package com.dichmanhinh.app.ocr
 
 import android.graphics.Bitmap
+import android.text.Html
 import android.util.LruCache
 import com.dichmanhinh.app.model.LanguageOption
 import com.dichmanhinh.app.model.OcrScript
@@ -16,11 +17,16 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import kotlin.math.abs
 
 class OcrAndTranslateEngine(
     private val sourceLang: LanguageOption,
-    private val targetLang: LanguageOption
+    private val targetLang: LanguageOption,
+    private val preferOnlineSmooth: Boolean = true
 ) {
     private val recognizer: TextRecognizer = when (sourceLang.ocrScript) {
         OcrScript.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -29,7 +35,7 @@ class OcrAndTranslateEngine(
         OcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
     }
 
-    private val translator: Translator = Translation.getClient(
+    private val offlineTranslator: Translator = Translation.getClient(
         TranslatorOptions.Builder()
             .setSourceLanguage(sourceLang.translateCode)
             .setTargetLanguage(targetLang.translateCode)
@@ -39,11 +45,22 @@ class OcrAndTranslateEngine(
     private val cache = LruCache<String, String>(512)
     private var prevSample: IntArray? = null
     private var lastRecognizedText: String = ""
+    private var offlineReady = false
+    private var gtxCooldownUntilMs = 0L
 
     suspend fun ensureModelReady() {
-        if (sourceLang == targetLang) return
-        val conditions = DownloadConditions.Builder().build()
-        translator.downloadModelIfNeeded(conditions).await()
+        if (sourceLang == targetLang) {
+            offlineReady = true
+            return
+        }
+        try {
+            val conditions = DownloadConditions.Builder().build()
+            offlineTranslator.downloadModelIfNeeded(conditions).await()
+            offlineReady = true
+        } catch (_: Exception) {
+            // Online translation can still work even if offline model download fails
+            offlineReady = false
+        }
     }
 
     /**
@@ -84,11 +101,18 @@ class OcrAndTranslateEngine(
     suspend fun recognizeAndTranslate(bitmap: Bitmap): Pair<String, String>? {
         val image = InputImage.fromBitmap(bitmap, 0)
         val visionText = recognizer.process(image).await()
-        val rawText = visionText.text
+
+        val lines = visionText.text
             .lines()
             .map { it.trim().replace(Regex("\\s+"), " ") }
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
+            .filter { it.length >= 2 || (it.length == 1 && !it[0].isLetterOrDigit().not()) }
+
+        val joiner = if (sourceLang == LanguageOption.CHINESE || sourceLang == LanguageOption.JAPANESE) {
+            ""
+        } else {
+            " "
+        }
+        val rawText = lines.joinToString(joiner).trim()
 
         if (rawText.isBlank()) {
             if (lastRecognizedText.isNotEmpty()) {
@@ -111,16 +135,96 @@ class OcrAndTranslateEngine(
         val translated = if (cached != null) {
             cached
         } else {
-            val out = translator.translate(rawText).await().trim()
+            val out = translateWithFallback(rawText)
             if (out.isNotEmpty()) cache.put(rawText, out)
             out
         }
+        if (translated.isBlank()) return null
+
         lastRecognizedText = rawText
         return rawText to translated
     }
 
+    private suspend fun translateWithFallback(text: String): String {
+        if (preferOnlineSmooth) {
+            val online = translateOnline(text)
+            if (online.isNotBlank()) return online
+        }
+        if (offlineReady) {
+            val off = runCatching { offlineTranslator.translate(text).await().trim() }.getOrNull()
+            if (!off.isNullOrBlank()) return off
+        }
+        if (!preferOnlineSmooth) {
+            val online = translateOnline(text)
+            if (online.isNotBlank()) return online
+        }
+        return ""
+    }
+
+    private fun translateOnline(text: String): String {
+        val sl = sourceLang.translateCode
+        val tl = targetLang.translateCode
+        val encoded = URLEncoder.encode(text, "UTF-8")
+
+        if (System.currentTimeMillis() >= gtxCooldownUntilMs) {
+            val gtxResult = runCatching { fetchGtx(encoded, sl, tl) }.getOrNull()
+            if (!gtxResult.isNullOrBlank()) return gtxResult
+        }
+
+        return runCatching { fetchMobileWeb(encoded, sl, tl) }.getOrDefault("")
+    }
+
+    private fun fetchGtx(encodedText: String, sl: String, tl: String): String {
+        val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$encodedText")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        return try {
+            if (conn.responseCode == 429) {
+                gtxCooldownUntilMs = System.currentTimeMillis() + 60_000L
+                return ""
+            }
+            if (conn.responseCode !in 200..299) return ""
+            val body = conn.inputStream.bufferedReader().readText()
+            val root = JSONArray(body)
+            val chunks = root.optJSONArray(0) ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until chunks.length()) {
+                val item = chunks.optJSONArray(i) ?: continue
+                val part = item.optString(0, "")
+                sb.append(part)
+            }
+            sb.toString().trim()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchMobileWeb(encodedText: String, sl: String, tl: String): String {
+        val url = URL("https://translate.google.com/m?sl=$sl&tl=$tl&hl=$tl&q=$encodedText")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+            )
+        }
+        return try {
+            if (conn.responseCode !in 200..299) return ""
+            val html = conn.inputStream.bufferedReader().readText()
+            val match = Regex("""<div class="result-container">(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+                .find(html) ?: return ""
+            Html.fromHtml(match.groupValues[1], Html.FROM_HTML_MODE_LEGACY).toString().trim()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun close() {
         recognizer.close()
-        translator.close()
+        offlineTranslator.close()
     }
 }
