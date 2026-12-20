@@ -30,10 +30,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.dichmanhinh.app.R
 import com.dichmanhinh.app.model.LanguageOption
 import com.dichmanhinh.app.ocr.OcrAndTranslateEngine
 import kotlinx.coroutines.CoroutineScope
@@ -356,20 +358,20 @@ class SubtitleService : Service() {
         origTextView = origTv
         transTextView = transTv
 
-        // 2. Messenger-style Edge-Snapping Floating Bubble
+        // 2. Messenger-style Edge-Snapping Kitty Floating Bubble
         val density = resources.displayMetrics.density
-        val bubbleSizePx = (52 * density).toInt()
-        val bubble = TextView(this).apply {
-            text = "Dịch"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            alpha = 0.72f
+        val bubbleSizePx = (56 * density).toInt()
+        val padPx = (4 * density).toInt()
+        val bubble = ImageView(this).apply {
+            setImageResource(R.drawable.kitty_icon)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setPadding(padPx, padPx, padPx, padPx)
+            clipToOutline = true
+            alpha = 0.85f
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(230, 14, 165, 233))
-                setStroke((2 * density).toInt(), Color.argb(200, 255, 255, 255))
+                setColor(Color.WHITE)
+                setStroke((2.5f * density).toInt(), Color.parseColor("#FF7AA2"))
             }
         }
 

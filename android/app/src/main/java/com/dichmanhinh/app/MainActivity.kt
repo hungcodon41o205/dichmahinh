@@ -5,14 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +27,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,8 +47,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -56,9 +59,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,25 +75,35 @@ import com.dichmanhinh.app.model.LanguageOption
 import com.dichmanhinh.app.service.SubtitleService
 import kotlin.math.roundToInt
 
+private val PinkBgTop = Color(0xFFFFF0F5)
+private val PinkBgBottom = Color(0xFFFFE4EE)
+private val PinkCardBg = Color(0xFFFFFFFF)
+private val PinkBannerBg = Color(0xFFFFE8F0)
+private val PinkBorder = Color(0xFFF9C6D7)
+private val PinkAccent = Color(0xFFFF6B9A)
+private val PinkSoft = Color(0xFFFF8FAB)
+private val CocoaText = Color(0xFF6D4C52)
+private val MutedCocoa = Color(0xFF9C7A82)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF38BDF8),
-                    background = Color(0xFF0F172A),
-                    surface = Color(0xFF1E293B)
+                colorScheme = lightColorScheme(
+                    primary = PinkAccent,
+                    background = PinkBgTop,
+                    surface = PinkCardBg
                 )
             ) {
-                SubtitleTranslatorScreen()
+                KittyTranslatorScreen()
             }
         }
     }
 }
 
 @Composable
-fun SubtitleTranslatorScreen() {
+fun KittyTranslatorScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -99,7 +115,6 @@ fun SubtitleTranslatorScreen() {
     var preferOnlineSmooth by remember { mutableStateOf(true) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
-    // Re-check overlay permission whenever user returns from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -125,7 +140,6 @@ fun SubtitleTranslatorScreen() {
                 putExtra(SubtitleService.EXTRA_PREFER_ONLINE, preferOnlineSmooth)
             }
             ContextCompat.startForegroundService(context, serviceIntent)
-            // Minimize app so user can immediately switch to their video/game
             (context as? Activity)?.moveTaskToBack(true)
         }
     }
@@ -133,56 +147,98 @@ fun SubtitleTranslatorScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0F172A))
+            .background(Brush.verticalGradient(listOf(PinkBgTop, PinkBgBottom)))
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
+        // Header matching Hello Kitty pastel aesthetic
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Translate,
-                contentDescription = null,
-                tint = Color(0xFF38BDF8),
-                modifier = Modifier.size(34.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Kiity Dịch Thuật",
+                    color = CocoaText,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "🎀", fontSize = 20.sp)
+            }
+            Image(
+                painter = painterResource(id = R.drawable.kitty_icon),
+                contentDescription = "Kiity Icon",
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.dp, PinkBorder, CircleShape)
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "Dịch Phụ Đề Màn Hình",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
+        }
+
+        // Cute Kitty Banner Card (like image 2)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = PinkBannerBg),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, PinkBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.kitty_icon),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White)
+                        .padding(4.dp)
                 )
-                Text(
-                    text = "Nhanh • Offline • Hỗ trợ Anh, Trung, Nhật, Hàn, Việt",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 13.sp
-                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dịch phụ đề màn hình siêu cute 🎀",
+                        color = CocoaText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "Hỗ trợ Tiếng Anh, Trung, Nhật, Hàn, Việt",
+                        color = MutedCocoa,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
 
         // 1. Language Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = PinkCardBg),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, PinkBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "1. Chọn ngôn ngữ",
-                    color = Color(0xFF38BDF8),
-                    fontWeight = FontWeight.SemiBold,
+                    text = "🎀 1. Chọn ngôn ngữ",
+                    color = PinkAccent,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
 
-                LanguageDropdownField(
+                KittyLanguageDropdown(
                     label = "Ngôn ngữ trên màn hình",
                     selected = sourceLang,
                     onSelect = { sourceLang = it }
@@ -196,18 +252,19 @@ fun SubtitleTranslatorScreen() {
                             targetLang = tmp
                         },
                         modifier = Modifier
-                            .background(Color(0xFF0F172A), RoundedCornerShape(50))
+                            .background(PinkBannerBg, CircleShape)
+                            .border(1.dp, PinkBorder, CircleShape)
                             .size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = "Đảo ngôn ngữ",
-                            tint = Color(0xFF38BDF8)
+                            tint = PinkAccent
                         )
                     }
                 }
 
-                LanguageDropdownField(
+                KittyLanguageDropdown(
                     label = "Dịch sang",
                     selected = targetLang,
                     onSelect = { targetLang = it }
@@ -215,51 +272,64 @@ fun SubtitleTranslatorScreen() {
             }
         }
 
-        // 2. Display Settings Card
+        // 2. Display & Mode Settings Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = PinkCardBg),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, PinkBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "2. Tùy chỉnh phụ đề nổi",
-                    color = Color(0xFF38BDF8),
-                    fontWeight = FontWeight.SemiBold,
+                    text = "🎀 2. Tùy chỉnh phụ đề nổi",
+                    color = PinkAccent,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
 
                 Text(
                     text = "Cỡ chữ: ${fontSizeSp.roundToInt()} sp",
-                    color = Color.White,
-                    fontSize = 14.sp
+                    color = CocoaText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
                 )
                 Slider(
                     value = fontSizeSp,
                     onValueChange = { fontSizeSp = it },
                     valueRange = 14f..30f,
                     colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF38BDF8),
-                        activeTrackColor = Color(0xFF38BDF8)
+                        thumbColor = PinkAccent,
+                        activeTrackColor = PinkSoft,
+                        inactiveTrackColor = PinkBannerBg
                     )
                 )
 
                 Text(
                     text = "Độ mờ nền: ${(bgAlpha * 100).roundToInt()}%",
-                    color = Color.White,
-                    fontSize = 14.sp
+                    color = CocoaText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
                 )
                 Slider(
                     value = bgAlpha,
                     onValueChange = { bgAlpha = it },
                     valueRange = 0.4f..0.95f,
                     colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF38BDF8),
-                        activeTrackColor = Color(0xFF38BDF8)
+                        thumbColor = PinkAccent,
+                        activeTrackColor = PinkSoft,
+                        inactiveTrackColor = PinkBannerBg
                     )
+                )
+
+                val switchColors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = PinkAccent,
+                    uncheckedThumbColor = PinkSoft,
+                    uncheckedTrackColor = PinkBannerBg,
+                    uncheckedBorderColor = PinkBorder
                 )
 
                 Row(
@@ -269,12 +339,13 @@ fun SubtitleTranslatorScreen() {
                 ) {
                     Text(
                         text = "Hiện cả chữ gốc phía trên",
-                        color = Color.White,
-                        fontSize = 15.sp
+                        color = CocoaText,
+                        fontSize = 14.sp
                     )
                     Switch(
                         checked = showOriginal,
-                        onCheckedChange = { showOriginal = it }
+                        onCheckedChange = { showOriginal = it },
+                        colors = switchColors
                     )
                 }
 
@@ -286,18 +357,19 @@ fun SubtitleTranslatorScreen() {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Dịch mượt tự nhiên (Online + Offline)",
-                            color = Color.White,
-                            fontSize = 15.sp
+                            color = CocoaText,
+                            fontSize = 14.sp
                         )
                         Text(
                             text = "Tự động dự phòng Offline khi mất mạng",
-                            color = Color(0xFF94A3B8),
+                            color = MutedCocoa,
                             fontSize = 12.sp
                         )
                     }
                     Switch(
                         checked = preferOnlineSmooth,
-                        onCheckedChange = { preferOnlineSmooth = it }
+                        onCheckedChange = { preferOnlineSmooth = it },
+                        colors = switchColors
                     )
                 }
             }
@@ -305,8 +377,9 @@ fun SubtitleTranslatorScreen() {
 
         // 3. Overlay Permission Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = PinkCardBg),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, PinkBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -318,18 +391,18 @@ fun SubtitleTranslatorScreen() {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "3. Quyền hiển thị nổi",
-                        color = Color(0xFF38BDF8),
-                        fontWeight = FontWeight.SemiBold,
+                        text = "🎀 3. Quyền hiển thị nổi",
+                        color = PinkAccent,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )
                     Text(
                         text = if (hasOverlayPermission) {
                             "Đã cấp quyền hiển thị trên ứng dụng khác"
                         } else {
-                            "Cần bật quyền để hiện phụ đề đè lên video/game"
+                            "Bật quyền để hiện bong bóng Kiity & phụ đề"
                         },
-                        color = Color(0xFF94A3B8),
+                        color = MutedCocoa,
                         fontSize = 13.sp
                     )
                 }
@@ -350,9 +423,10 @@ fun SubtitleTranslatorScreen() {
                             )
                             context.startActivity(intent)
                         },
-                        shape = RoundedCornerShape(12.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = PinkAccent),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Cấp quyền")
+                        Text("Cấp quyền", color = Color.White)
                     }
                 }
             }
@@ -376,9 +450,9 @@ fun SubtitleTranslatorScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF0EA5E9),
+                containerColor = PinkAccent,
                 contentColor = Color.White
             )
         ) {
@@ -390,18 +464,11 @@ fun SubtitleTranslatorScreen() {
                 fontWeight = FontWeight.Bold
             )
         }
-
-        Text(
-            text = "Mẹo: Lần đầu chọn cặp ngôn ngữ mới sẽ tự tải gói dịch (~30MB) về máy để chạy offline siêu nhanh.",
-            color = Color(0xFF64748B),
-            fontSize = 12.sp,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
     }
 }
 
 @Composable
-private fun LanguageDropdownField(
+private fun KittyLanguageDropdown(
     label: String,
     selected: LanguageOption,
     onSelect: (LanguageOption) -> Unit
@@ -411,14 +478,19 @@ private fun LanguageDropdownField(
     Column {
         Text(
             text = label,
-            color = Color(0xFF94A3B8),
+            color = MutedCocoa,
             fontSize = 13.sp,
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Box(modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { expanded = true },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, PinkBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color(0xFFFFF8FA),
+                    contentColor = CocoaText
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -430,25 +502,25 @@ private fun LanguageDropdownField(
                 ) {
                     Text(
                         text = selected.displayName,
-                        color = Color.White,
+                        color = CocoaText,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Text(text = "▼", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    Text(text = "▼", color = PinkAccent, fontSize = 12.sp)
                 }
             }
 
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                modifier = Modifier.background(Color(0xFF1E293B))
+                modifier = Modifier.background(Color.White)
             ) {
                 LanguageOption.entries.forEach { option ->
                     DropdownMenuItem(
                         text = {
                             Text(
                                 text = option.displayName,
-                                color = Color.White,
+                                color = CocoaText,
                                 fontSize = 16.sp
                             )
                         },
