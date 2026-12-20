@@ -99,8 +99,14 @@ class OcrAndTranslateEngine(
     }
 
     suspend fun recognizeAndTranslate(bitmap: Bitmap): Pair<String, String>? {
-        val image = InputImage.fromBitmap(bitmap, 0)
+        val ocrBitmap = if (bitmap.height < 140) {
+            Bitmap.createScaledBitmap(bitmap, bitmap.width * 2, bitmap.height * 2, true)
+        } else {
+            bitmap
+        }
+        val image = InputImage.fromBitmap(ocrBitmap, 0)
         val visionText = recognizer.process(image).await()
+        if (ocrBitmap !== bitmap) ocrBitmap.recycle()
 
         val lines = visionText.text
             .lines()
@@ -162,8 +168,8 @@ class OcrAndTranslateEngine(
     }
 
     private fun translateOnline(text: String): String {
-        val sl = sourceLang.translateCode
-        val tl = targetLang.translateCode
+        val sl = if (sourceLang == LanguageOption.CHINESE) "zh-CN" else sourceLang.translateCode
+        val tl = if (targetLang == LanguageOption.CHINESE) "zh-CN" else targetLang.translateCode
         val encoded = URLEncoder.encode(text, "UTF-8")
 
         if (System.currentTimeMillis() >= gtxCooldownUntilMs) {

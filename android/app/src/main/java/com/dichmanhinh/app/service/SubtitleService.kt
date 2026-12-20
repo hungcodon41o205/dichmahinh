@@ -53,6 +53,9 @@ import kotlin.math.min
 class SubtitleService : Service() {
 
     companion object {
+        const val ACTION_START = "com.dichmanhinh.app.ACTION_START"
+        const val ACTION_UPDATE_CONFIG = "com.dichmanhinh.app.ACTION_UPDATE_CONFIG"
+
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_SOURCE_LANG = "source_lang"
@@ -61,6 +64,10 @@ class SubtitleService : Service() {
         const val EXTRA_ALPHA = "overlay_alpha"
         const val EXTRA_SHOW_ORIGINAL = "show_original"
         const val EXTRA_PREFER_ONLINE = "prefer_online"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         private const val CHANNEL_ID = "subtitle_translator_channel"
         private const val NOTIFICATION_ID = 1001
@@ -82,8 +89,11 @@ class SubtitleService : Service() {
 
     private var isPaused = false
     private var showOriginal = true
+    private var preferOnline = true
     private var fontSizeSp = 18f
     private var bgAlpha = 0.82f
+    private var currentSourceLang = LanguageOption.ENGLISH
+    private var currentTargetLang = LanguageOption.VIETNAMESE
 
     private var subtitleView: View? = null
     private var origTextView: TextView? = null
@@ -94,6 +104,7 @@ class SubtitleService : Service() {
     private var controlMenuParams: WindowManager.LayoutParams? = null
     private var pauseBtnView: TextView? = null
     private var regionSelectorView: View? = null
+    private var langPickerView: View? = null
     private var isMenuExpanded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -118,6 +129,11 @@ class SubtitleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_UPDATE_CONFIG && isRunning) {
+            applyConfigUpdate(intent)
+            return START_NOT_STICKY
+        }
+
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -147,18 +163,18 @@ class SubtitleService : Service() {
             return START_NOT_STICKY
         }
 
-        val sourceLang = LanguageOption.fromNameOrDefault(
+        currentSourceLang = LanguageOption.fromNameOrDefault(
             intent.getStringExtra(EXTRA_SOURCE_LANG),
             LanguageOption.ENGLISH
         )
-        val targetLang = LanguageOption.fromNameOrDefault(
+        currentTargetLang = LanguageOption.fromNameOrDefault(
             intent.getStringExtra(EXTRA_TARGET_LANG),
             LanguageOption.VIETNAMESE
         )
         fontSizeSp = intent.getFloatExtra(EXTRA_FONT_SIZE, 18f)
         bgAlpha = intent.getFloatExtra(EXTRA_ALPHA, 0.82f)
         showOriginal = intent.getBooleanExtra(EXTRA_SHOW_ORIGINAL, true)
-        val preferOnline = intent.getBooleanExtra(EXTRA_PREFER_ONLINE, true)
+        preferOnline = intent.getBooleanExtra(EXTRA_PREFER_ONLINE, true)
 
         cleanupPipeline()
         try {
@@ -174,13 +190,60 @@ class SubtitleService : Service() {
             return START_NOT_STICKY
         }
 
-        engine = OcrAndTranslateEngine(sourceLang, targetLang, preferOnlineSmooth = preferOnline)
-        startTranslationLoop(sourceLang, targetLang)
+        isRunning = true
+        engine = OcrAndTranslateEngine(currentSourceLang, currentTargetLang, preferOnlineSmooth = preferOnline)
+        startTranslationLoop(currentSourceLang, currentTargetLang)
 
         // Mở luôn khung kéo chọn vùng phụ đề khi vừa bấm Bắt đầu
         showRegionSelector(getOverlayWindowType())
 
         return START_NOT_STICKY
+    }
+
+    private fun applyConfigUpdate(intent: Intent) {
+        val newSource = LanguageOption.fromNameOrDefault(
+            intent.getStringExtra(EXTRA_SOURCE_LANG),
+            currentSourceLang
+        )
+        val newTarget = LanguageOption.fromNameOrDefault(
+            intent.getStringExtra(EXTRA_TARGET_LANG),
+            currentTargetLang
+        )
+        val newPreferOnline = intent.getBooleanExtra(EXTRA_PREFER_ONLINE, preferOnline)
+        fontSizeSp = intent.getFloatExtra(EXTRA_FONT_SIZE, fontSizeSp)
+        bgAlpha = intent.getFloatExtra(EXTRA_ALPHA, bgAlpha)
+        showOriginal = intent.getBooleanExtra(EXTRA_SHOW_ORIGINAL, showOriginal)
+
+        applyOverlayStyle()
+
+        if (newSource != currentSourceLang || newTarget != currentTargetLang || newPreferOnline != preferOnline) {
+            switchLanguages(newSource, newTarget, newPreferOnline)
+        }
+    }
+
+    private fun applyOverlayStyle() {
+        origTextView?.textSize = (fontSizeSp - 4f).coerceAtLeast(11f)
+        origTextView?.visibility = if (showOriginal) View.VISIBLE else View.GONE
+        transTextView?.textSize = fontSizeSp
+        subtitleView?.background = GradientDrawable().apply {
+            setColor(Color.argb((bgAlpha * 255).toInt().coerceIn(60, 245), 17, 24, 39))
+            cornerRadius = 28f
+            setStroke(2, Color.argb(120, 75, 85, 99))
+        }
+    }
+
+    private fun switchLanguages(
+        newSource: LanguageOption,
+        newTarget: LanguageOption,
+        newPreferOnline: Boolean = preferOnline
+    ) {
+        currentSourceLang = newSource
+        currentTargetLang = newTarget
+        preferOnline = newPreferOnline
+        loopJob?.cancel()
+        engine?.close()
+        engine = OcrAndTranslateEngine(currentSourceLang, currentTargetLang, preferOnlineSmooth = preferOnline)
+        startTranslationLoop(currentSourceLang, currentTargetLang)
     }
 
     private fun buildNotification(): Notification {
@@ -415,6 +478,10 @@ class SubtitleService : Service() {
             pauseBtnView?.text = if (isPaused) "▶ Tiếp tục" else "⏸ Tạm dừng"
             toggleControlMenu(false)
         }
+        val langBtn = makeMenuButton("🌐 Đổi tiếng", "#F472B6") {
+            toggleControlMenu(false)
+            showQuickLangPicker(overlayType)
+        }
         val regionBtn = makeMenuButton("⌖ Chọn vùng", "#38BDF8") {
             toggleControlMenu(false)
             showRegionSelector(overlayType)
@@ -424,6 +491,7 @@ class SubtitleService : Service() {
         }
 
         menu.addView(pauseBtn)
+        menu.addView(langBtn)
         menu.addView(regionBtn)
         menu.addView(stopBtn)
 
@@ -552,6 +620,81 @@ class SubtitleService : Service() {
                 else -> false
             }
         }
+    }
+
+    private fun showQuickLangPicker(overlayType: Int) {
+        if (langPickerView != null) return
+        val density = resources.displayMetrics.density
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * density).toInt(), (14 * density).toInt(), (18 * density).toInt(), (14 * density).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.argb(245, 255, 240, 245))
+                cornerRadius = 24f * density
+                setStroke((2 * density).toInt(), Color.parseColor("#FF8FAB"))
+            }
+        }
+        val title = TextView(this).apply {
+            text = "🎀 Chọn ngôn ngữ trên màn hình"
+            textSize = 15f
+            setTextColor(Color.parseColor("#6D4C52"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, (10 * density).toInt())
+        }
+        card.addView(title)
+
+        for (opt in LanguageOption.entries) {
+            if (opt == currentTargetLang) continue
+            val isSelected = opt == currentSourceLang
+            val item = TextView(this).apply {
+                text = if (isSelected) "✓ ${opt.displayName}" else opt.displayName
+                textSize = 15f
+                setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#6D4C52"))
+                setTypeface(typeface, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
+                background = GradientDrawable().apply {
+                    setColor(if (isSelected) Color.parseColor("#FF6B9A") else Color.WHITE)
+                    cornerRadius = 14f * density
+                    setStroke((1 * density).toInt(), Color.parseColor("#F9C6D7"))
+                }
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * density).toInt() }
+                layoutParams = lp
+                setOnClickListener {
+                    windowManager.removeView(card)
+                    langPickerView = null
+                    switchLanguages(opt, currentTargetLang, preferOnline)
+                }
+            }
+            card.addView(item)
+        }
+
+        val closeBtn = TextView(this).apply {
+            text = "Đóng"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#9C7A82"))
+            setPadding(0, (6 * density).toInt(), 0, 0)
+            setOnClickListener {
+                windowManager.removeView(card)
+                langPickerView = null
+            }
+        }
+        card.addView(closeBtn)
+
+        val params = WindowManager.LayoutParams(
+            (screenWidth * 0.72f).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+        langPickerView = card
+        windowManager.addView(card, params)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -767,6 +910,7 @@ class SubtitleService : Service() {
     }
 
     private fun cleanupPipeline() {
+        isRunning = false
         loopJob?.cancel()
         loopJob = null
         engine?.close()
@@ -782,10 +926,12 @@ class SubtitleService : Service() {
         bubbleView?.let { runCatching { windowManager.removeView(it) } }
         controlMenuView?.let { runCatching { windowManager.removeView(it) } }
         regionSelectorView?.let { runCatching { windowManager.removeView(it) } }
+        langPickerView?.let { runCatching { windowManager.removeView(it) } }
         subtitleView = null
         bubbleView = null
         controlMenuView = null
         regionSelectorView = null
+        langPickerView = null
     }
 
     override fun onDestroy() {

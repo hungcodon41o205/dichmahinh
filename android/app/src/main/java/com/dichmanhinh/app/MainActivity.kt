@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -123,6 +124,22 @@ fun KittyTranslatorScreen() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Tự động cập nhật ngay vào service đang chạy mỗi khi đổi ngôn ngữ hoặc hiển thị
+    LaunchedEffect(sourceLang, targetLang, fontSizeSp, bgAlpha, showOriginal, preferOnlineSmooth) {
+        if (SubtitleService.isRunning) {
+            val updateIntent = Intent(context, SubtitleService::class.java).apply {
+                action = SubtitleService.ACTION_UPDATE_CONFIG
+                putExtra(SubtitleService.EXTRA_SOURCE_LANG, sourceLang.name)
+                putExtra(SubtitleService.EXTRA_TARGET_LANG, targetLang.name)
+                putExtra(SubtitleService.EXTRA_FONT_SIZE, fontSizeSp)
+                putExtra(SubtitleService.EXTRA_ALPHA, bgAlpha)
+                putExtra(SubtitleService.EXTRA_SHOW_ORIGINAL, showOriginal)
+                putExtra(SubtitleService.EXTRA_PREFER_ONLINE, preferOnlineSmooth)
+            }
+            context.startService(updateIntent)
+        }
     }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
